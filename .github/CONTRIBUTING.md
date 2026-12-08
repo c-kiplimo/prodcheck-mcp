@@ -99,8 +99,9 @@ Design rules worth knowing before you start:
 
 1. Update `CHANGELOG.md` and bump `version` in `package.json`.
 2. Merge to `develop` (the default branch), then tag: `git tag v1.2.3 && git push origin v1.2.3`.
-3. The release workflow runs the full check, publishes to npm with provenance
-   and creates the GitHub release.
+3. The release workflow runs the full check, publishes to npm with provenance,
+   creates the GitHub release and updates the MCP Registry listing.
+   Keep `server.json` versions in step with `package.json` (a test checks this).
 
 ## Code of conduct
 

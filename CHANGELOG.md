@@ -6,6 +6,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-08
+
+### Added
+
+- Listing in the official MCP Registry as `io.github.c-kiplimo/prodcheck-mcp`: `server.json`, the
+  `mcpName` field, and a release job that publishes to the registry with GitHub OIDC.
+
+### Changed
+
+- Dependabot no longer proposes major `@types/node` updates, which must match the oldest supported Node.js.
+
 ## [1.0.0] - 2026-12-08
 
 First public release.
@@ -25,5 +36,6 @@ First public release.
 - CI on Linux, macOS and Windows with Node 22 and 24; CodeQL; Dependabot;
   npm publishing with provenance.
 
-[Unreleased]: https://github.com/c-kiplimo/prodcheck-mcp/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/c-kiplimo/prodcheck-mcp/compare/v1.0.1...HEAD
+[1.0.1]: https://github.com/c-kiplimo/prodcheck-mcp/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/c-kiplimo/prodcheck-mcp/releases/tag/v1.0.0
