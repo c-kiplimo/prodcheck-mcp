@@ -1,46 +1,29 @@
 # Dependencies
 node_modules/
-package-lock.json
-yarn.lock
-pnpm-lock.yaml
 
 # Build output
 dist/
-build/
 *.tsbuildinfo
+*.tgz
 
-# Environment files
+# Test output
+coverage/
+
+# Environment
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
 
 # Logs
-logs/
 *.log
 npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-lerna-debug.log*
 
-# OS files
+# OS and editors
 .DS_Store
 Thumbs.db
-*.swp
-*.swo
-*~
-
-# IDE
-.vscode/
 .idea/
-*.sublime-project
-*.sublime-workspace
+.vscode/
+*.swp
 
-# Testing
-coverage/
-.nyc_output/
-*.lcov
-
-# Misc
-.cache/
-tmp/
-temp/
+# Scratch files left by local tooling
+tmpclaude-*

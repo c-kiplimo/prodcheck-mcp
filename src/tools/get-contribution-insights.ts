@@ -1,236 +1,115 @@
-/**
- * MCP Tool: get_contribution_insights
- * Analyze contribution patterns and opportunities in a repository
- */
+import { hasLabel } from '../analysis/contributor.js';
+import { daysBetween, median, ratio, roundOrNull } from '../analysis/scoring.js';
+import type { Issue } from '../github/types.js';
+import { BEGINNER_LABELS, HELP_WANTED_LABELS } from '../search/query.js';
+import { defineTool, repoRefShape } from './shared.js';
 
-import { GetContributionInsightsInput } from '../schemas.js';
-import { GitHubClient } from '../services/github-client.js';
-
-export async function getContributionInsights(
-  githubClient: GitHubClient,
-  input: GetContributionInsightsInput
-): Promise<any> {
-  const [
-    repository,
-    issues,
-    pullRequests,
-    contributors,
-    commits
-  ] = await Promise.all([
-    githubClient.getRepository(input.owner, input.repo),
-    githubClient.getIssues(input.owner, input.repo, 'all', 100),
-    githubClient.getPullRequests(input.owner, input.repo, 'all', 50),
-    githubClient.getContributors(input.owner, input.repo, 50),
-    githubClient.getCommits(input.owner, input.repo, 100)
-  ]);
-
-  // Calculate metrics
-  const openIssues = issues.filter(i => i.state === 'open');
-  const closedIssues = issues.filter(i => i.state === 'closed');
-  const mergedPRs = pullRequests.filter(pr => pr.mergedAt !== null);
-
-  // Calculate average times
-  const avgTimeToClose = calculateAverageTimeToClose(closedIssues);
-  const avgTimeToMerge = calculateAverageTimeToMerge(mergedPRs);
-
-  // Identify contribution opportunities
-  const opportunities = identifyOpportunities(openIssues, repository);
-
-  // Contribution patterns
-  const contributionPatterns = analyzeContributionPatterns(commits, contributors);
-
-  return {
-    repository: {
-      name: repository.fullName,
-      description: repository.description,
-      stars: repository.stars,
-      forks: repository.forks,
-      language: repository.language
-    },
-    metrics: {
-      totalIssues: issues.length,
-      openIssues: openIssues.length,
-      closedIssues: closedIssues.length,
-      totalPRs: pullRequests.length,
-      mergedPRs: mergedPRs.length,
-      totalContributors: contributors.length,
-      avgTimeToCloseIssue: avgTimeToClose,
-      avgTimeToMergePR: avgTimeToMerge,
-      issueResolutionRate: closedIssues.length / issues.length,
-      prMergeRate: mergedPRs.length / pullRequests.length
-    },
-    opportunities,
-    contributionPatterns,
-    recommendations: generateRecommendations(opportunities, contributionPatterns)
-  };
-}
-
-function calculateAverageTimeToClose(closedIssues: any[]): number | null {
-  if (closedIssues.length === 0) return null;
-
-  const times = closedIssues
-    .map(issue => {
-      const created = new Date(issue.createdAt).getTime();
-      const closed = new Date(issue.updatedAt).getTime();
-      return (closed - created) / (1000 * 60 * 60 * 24); // days
-    });
-
-  return Math.round(times.reduce((a, b) => a + b, 0) / times.length);
-}
-
-function calculateAverageTimeToMerge(mergedPRs: any[]): number | null {
-  if (mergedPRs.length === 0) return null;
-
-  const times = mergedPRs
-    .filter(pr => pr.mergedAt)
-    .map(pr => {
-      const created = new Date(pr.createdAt).getTime();
-      const merged = new Date(pr.mergedAt!).getTime();
-      return (merged - created) / (1000 * 60 * 60 * 24); // days
-    });
-
-  if (times.length === 0) return null;
-  return Math.round(times.reduce((a, b) => a + b, 0) / times.length);
-}
-
-function identifyOpportunities(openIssues: any[], _repository: any): any[] {
-  const opportunities = [];
-
-  // Good first issues
-  const goodFirstIssues = openIssues.filter(issue =>
-    issue.labels.some((l: string) => l.toLowerCase().includes('good first issue'))
-  );
-
-  if (goodFirstIssues.length > 0) {
-    opportunities.push({
-      type: 'good-first-issues',
-      count: goodFirstIssues.length,
-      description: 'Issues marked as suitable for first-time contributors'
-    });
+const CATEGORIES: Array<{ type: string; description: string; labels: string[] }> = [
+  { type: 'good-first-issues', description: 'Suitable for first-time contributors', labels: BEGINNER_LABELS },
+  { type: 'help-wanted', description: 'Maintainers are asking for help', labels: HELP_WANTED_LABELS },
+  {
+    type: 'documentation',
+    description: 'Improve the documentation',
+    labels: ['documentation', 'docs', 'type: docs', 'kind/documentation']
+  },
+  { type: 'bugs', description: 'Fix reported bugs', labels: ['bug', 'type: bug', 'kind/bug', 'confirmed bug'] },
+  {
+    type: 'enhancements',
+    description: 'Build new features',
+    labels: ['enhancement', 'feature', 'feature request', 'type: feature', 'kind/feature']
   }
+];
 
-  // Documentation issues
-  const docIssues = openIssues.filter(issue =>
-    issue.labels.some((l: string) => l.toLowerCase().includes('documentation'))
-  );
-
-  if (docIssues.length > 0) {
-    opportunities.push({
-      type: 'documentation',
-      count: docIssues.length,
-      description: 'Help improve project documentation'
-    });
-  }
-
-  // Bug fixes
-  const bugIssues = openIssues.filter(issue =>
-    issue.labels.some((l: string) => l.toLowerCase().includes('bug'))
-  );
-
-  if (bugIssues.length > 0) {
-    opportunities.push({
-      type: 'bug-fixes',
-      count: bugIssues.length,
-      description: 'Fix reported bugs'
-    });
-  }
-
-  // Feature requests
-  const featureIssues = openIssues.filter(issue =>
-    issue.labels.some((l: string) =>
-      l.toLowerCase().includes('feature') || l.toLowerCase().includes('enhancement')
-    )
-  );
-
-  if (featureIssues.length > 0) {
-    opportunities.push({
-      type: 'features',
-      count: featureIssues.length,
-      description: 'Implement new features or enhancements'
-    });
-  }
-
-  return opportunities;
-}
-
-function analyzeContributionPatterns(commits: any[], contributors: any[]): any {
-  const thirtyDaysAgo = new Date();
-  thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
-
-  const recentCommits = commits.filter(c => new Date(c.date) > thirtyDaysAgo);
-
-  return {
-    commitFrequency: `${recentCommits.length} commits in last 30 days`,
-    activeContributors: contributors.slice(0, 10).map(c => ({
-      username: c.login,
-      contributions: c.contributions
-    })),
-    topContributors: contributors.slice(0, 3).map(c => c.login),
-    isActivelyMaintained: recentCommits.length > 5
-  };
-}
-
-function generateRecommendations(opportunities: any[], patterns: any): string[] {
-  const recommendations = [];
-
-  if (opportunities.some(o => o.type === 'good-first-issues')) {
-    recommendations.push('Start with a "good first issue" to get familiar with the codebase');
-  }
-
-  if (opportunities.some(o => o.type === 'documentation')) {
-    recommendations.push('Documentation improvements are always welcome and a great way to start');
-  }
-
-  if (patterns.isActivelyMaintained) {
-    recommendations.push('This project is actively maintained - your contributions will likely get attention');
-  } else {
-    recommendations.push('Lower activity - contributions may take longer to review');
-  }
-
-  if (opportunities.length === 0) {
-    recommendations.push('Consider creating your own issue for a feature you\'d like to see');
-  }
-
-  return recommendations;
-}
-
-/**
- * Get tool metadata for MCP server
- */
-export const getContributionInsightsTool = {
+export const getContributionInsightsTool = defineTool({
   name: 'get_contribution_insights',
-  description: `Get detailed insights about contribution opportunities in a repository.
+  title: 'Get contribution insights',
+  description: `Show where and how to contribute to a GitHub repository.
 
-    Analyzes:
-    - Issue and PR metrics
-    - Average resolution/merge times
-    - Contribution opportunities by type (bugs, features, docs, good first issues)
-    - Contribution patterns and activity levels
-    - Top contributors and their activity
+Returns open issues grouped by kind (beginner, help wanted, docs, bugs, features) with example links,
+how fast issues close and pull requests merge, the size of the contributor base, recent activity and practical advice.`,
+  inputSchema: repoRefShape,
+  async handler({ owner, repo }, { github, now }) {
+    const today = now();
+    const repository = await github.getRepository(owner, repo);
+    const [issues, closedPullRequests, contributors, contributorCount, commits] = await Promise.all([
+      github.listIssues(owner, repo, 'all', 100),
+      github.listPullRequests(owner, repo, 'closed', 50),
+      github.listContributors(owner, repo, 20),
+      github.countContributors(owner, repo),
+      github.listCommits(owner, repo, 100)
+    ]);
 
-    Returns actionable recommendations for how to contribute effectively.
+    const open = issues.filter(i => i.state === 'open');
+    const closed = issues.filter(i => i.state === 'closed');
+    const daysToClose = closed
+      .map(i => (i.closedAt ? daysBetween(i.createdAt, new Date(i.closedAt)) : null))
+      .filter((d): d is number => d !== null);
 
-    Useful for:
-    - Planning your first contribution
-    - Understanding project health and maintainer responsiveness
-    - Identifying the types of contributions needed
-    - Gauging how welcome contributions are`,
-  inputSchema: {
-    type: 'object',
-    properties: {
-      owner: {
-        type: 'string',
-        description: 'Repository owner username or organization'
+    const humanClosedPRs = closedPullRequests.filter(pr => !pr.isBot);
+    const merged = humanClosedPRs.filter(pr => pr.mergedAt !== null);
+    const daysToMerge = merged
+      .map(pr => daysBetween(pr.createdAt, new Date(pr.mergedAt as string)))
+      .filter((d): d is number => d !== null);
+
+    const recentCommits = commits.filter(c => (daysBetween(c.date, today) ?? Infinity) <= 30);
+    const recentAuthors = new Set(recentCommits.map(c => c.author));
+
+    const example = (issue: Issue) => ({ number: issue.number, title: issue.title, url: issue.url });
+    const opportunities = CATEGORIES.map(category => {
+      const matching = open.filter(issue => hasLabel(issue, category.labels));
+      // Unassigned issues first: they are the ones a newcomer can pick up.
+      const ordered = [...matching].sort((a, b) => a.assignees.length - b.assignees.length);
+      return {
+        type: category.type,
+        description: category.description,
+        count: matching.length,
+        unassigned: matching.filter(i => i.assignees.length === 0).length,
+        examples: ordered.slice(0, 3).map(example)
+      };
+    }).filter(o => o.count > 0);
+
+    const medianDaysToMerge = median(daysToMerge);
+    const isActive = !repository.isArchived && recentCommits.length >= 5;
+
+    const advice: string[] = [];
+    if (repository.isArchived) advice.push('The repository is archived and does not accept contributions.');
+    const beginner = opportunities.find(o => o.type === 'good-first-issues');
+    if (beginner && beginner.unassigned > 0)
+      advice.push(`Pick one of the ${beginner.unassigned} unassigned beginner issue(s), and comment before starting.`);
+    if (opportunities.some(o => o.type === 'documentation'))
+      advice.push('Documentation issues are a low-risk way to learn the codebase.');
+    if (medianDaysToMerge !== null && medianDaysToMerge > 30)
+      advice.push('Reviews are slow: keep pull requests small and be patient.');
+    if (!isActive && !repository.isArchived)
+      advice.push('Activity is low: check that maintainers still respond before investing time.');
+    if (opportunities.length === 0)
+      advice.push('No labelled issues are open. Open an issue describing your idea before writing code.');
+
+    return {
+      repository: repository.fullName,
+      url: repository.url,
+      sample: {
+        issues: issues.length,
+        closedPullRequests: humanClosedPRs.length,
+        note: 'Rates are computed over the 100 most recently updated issues and 50 most recently closed pull requests'
       },
-      repo: {
-        type: 'string',
-        description: 'Repository name'
+      metrics: {
+        openIssues: open.length,
+        closedIssues: closed.length,
+        medianDaysToCloseIssue: median(daysToClose),
+        medianDaysToMergePR: medianDaysToMerge,
+        prMergeRate: roundOrNull(ratio(merged.length, humanClosedPRs.length)),
+        totalContributors: contributorCount,
+        commitsLast30Days: recentCommits.length,
+        activeAuthorsLast30Days: recentAuthors.size,
+        isActivelyMaintained: isActive
       },
-      username: {
-        type: 'string',
-        description: 'GitHub username to analyze (optional, defaults to authenticated user)'
-      }
-    },
-    required: ['owner', 'repo']
+      topContributors: contributors
+        .filter(c => !c.isBot)
+        .slice(0, 10)
+        .map(c => ({ login: c.login, contributions: c.contributions, profileUrl: c.profileUrl })),
+      opportunities,
+      advice
+    };
   }
-};
+});

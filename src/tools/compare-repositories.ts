@@ -1,146 +1,79 @@
-/**
- * MCP Tool: compare_repositories
- * Compare multiple repositories side-by-side
- */
+import { z } from 'zod';
+import { analyzeContributorFriendliness } from '../analysis/contributor.js';
+import { analyzeProductionReadiness } from '../analysis/production.js';
+import { ToolError, toToolError } from '../errors.js';
+import { defineTool, ownerSchema, repoSchema } from './shared.js';
 
-import { CompareRepositoriesInput } from '../schemas.js';
-import { GitHubClient } from '../services/github-client.js';
-import { ContributorAnalyzer } from '../services/contributor-analyzer.js';
-import { ProductionScorer } from '../services/production-scorer.js';
+export const compareRepositoriesTool = defineTool({
+  name: 'compare_repositories',
+  title: 'Compare repositories',
+  description: `Compare 2 to 5 GitHub repositories side by side, for example to choose between libraries.
 
-export async function compareRepositories(
-  githubClient: GitHubClient,
-  contributorAnalyzer: ContributorAnalyzer,
-  productionScorer: ProductionScorer,
-  input: CompareRepositoriesInput
-): Promise<any> {
-  // Fetch data for all repositories in parallel
-  const comparisons = await Promise.all(
-    input.repositories.map(async ({ owner, repo }) => {
-      const [
-        repository,
-        contributorScore,
-        productionScore,
-        commits
-      ] = await Promise.all([
-        githubClient.getRepository(owner, repo),
-        contributorAnalyzer.analyzeContributorFriendliness(owner, repo),
-        productionScorer.checkProductionReadiness(owner, repo),
-        githubClient.getCommits(owner, repo, 30)
-      ]);
+For each repository: stars, contributors, activity, license, production readiness and contributor friendliness.
+Returns rankings for each measure and the leader in each. If one repository fails (for example it does not exist),
+the others are still compared and the failure is reported next to its name.`,
+  inputSchema: {
+    repositories: z
+      .array(z.object({ owner: ownerSchema, repo: repoSchema }))
+      .min(2)
+      .max(5)
+      .describe('Repositories to compare, e.g. [{"owner":"vitejs","repo":"vite"},{"owner":"webpack","repo":"webpack"}]')
+  },
+  async handler({ repositories }, { github, now }) {
+    const today = now();
+    const unique = [...new Map(repositories.map(r => [`${r.owner}/${r.repo}`.toLowerCase(), r])).values()];
+    if (unique.length < 2) throw new ToolError('INVALID_INPUT', 'Provide at least two different repositories.');
 
-      return {
-        repository: {
-          fullName: repository.fullName,
-          description: repository.description,
+    const settled = await Promise.allSettled(
+      unique.map(async ({ owner, repo }) => {
+        const repository = await github.getRepository(owner, repo);
+        const [production, contributor, contributors] = await Promise.all([
+          analyzeProductionReadiness(github, owner, repo, today),
+          analyzeContributorFriendliness(github, owner, repo, today),
+          github.countContributors(owner, repo)
+        ]);
+        return {
+          repository: repository.fullName,
           url: repository.url,
           language: repository.language,
-          topics: repository.topics
-        },
-        metrics: {
+          license: repository.license,
+          archived: repository.isArchived,
           stars: repository.stars,
           forks: repository.forks,
-          openIssues: repository.openIssues,
-          contributors: 0, // Would need to fetch contributors
-          recentCommits: commits.length
-        },
-        scores: {
-          contributorFriendliness: contributorScore.overallScore,
-          productionReadiness: productionScore.overallScore
-        },
-        indicators: {
-          hasTests: productionScore.indicators.hasTests,
-          hasCiCd: productionScore.indicators.hasCiCd,
-          hasContributing: contributorScore.indicators.hasContributing,
-          hasLicense: repository.license !== null,
-          recentActivity: commits.length > 10
-        }
-      };
-    })
-  );
+          contributors,
+          daysSinceLastCommit: production.activity.daysSinceLastCommit,
+          latestRelease: production.activity.latestRelease?.tag ?? null,
+          productionReadiness: { score: production.overallScore, grade: production.grade },
+          contributorFriendliness: { score: contributor.overallScore, grade: contributor.grade },
+          highRisks: production.risks.filter(r => r.severity === 'high').map(r => r.message)
+        };
+      })
+    );
 
-  // Calculate rankings
-  const rankings = {
-    byStars: [...comparisons].sort((a, b) => b.metrics.stars - a.metrics.stars),
-    byContributorFriendliness: [...comparisons].sort((a, b) =>
-      b.scores.contributorFriendliness - a.scores.contributorFriendliness
-    ),
-    byProductionReadiness: [...comparisons].sort((a, b) =>
-      b.scores.productionReadiness - a.scores.productionReadiness
-    ),
-    byActivity: [...comparisons].sort((a, b) =>
-      b.metrics.recentCommits - a.metrics.recentCommits
-    )
-  };
+    const compared = settled.flatMap(r => (r.status === 'fulfilled' ? [r.value] : []));
+    const failed = settled.flatMap((r, i) =>
+      r.status === 'rejected'
+        ? [{ repository: `${unique[i].owner}/${unique[i].repo}`, error: toToolError(r.reason).toJSON() }]
+        : []
+    );
+    if (compared.length === 0) throw (settled[0] as PromiseRejectedResult).reason;
 
-  return {
-    comparisons,
-    rankings,
-    summary: generateComparisonSummary(comparisons, rankings)
-  };
-}
+    const rank = (score: (c: (typeof compared)[number]) => number) =>
+      [...compared].sort((a, b) => score(b) - score(a)).map(c => c.repository);
+    const rankings = {
+      productionReadiness: rank(c => c.productionReadiness.score),
+      contributorFriendliness: rank(c => c.contributorFriendliness.score),
+      stars: rank(c => c.stars),
+      contributors: rank(c => c.contributors),
+      // Most recent commit first; repositories with no commits go last.
+      recentActivity: rank(c => -(c.daysSinceLastCommit ?? Number.MAX_SAFE_INTEGER))
+    };
 
-function generateComparisonSummary(comparisons: any[], rankings: any): any {
-  return {
-    totalRepositories: comparisons.length,
-    mostStars: rankings.byStars[0].repository.fullName,
-    mostContributorFriendly: rankings.byContributorFriendliness[0].repository.fullName,
-    mostProductionReady: rankings.byProductionReadiness[0].repository.fullName,
-    mostActive: rankings.byActivity[0].repository.fullName,
-    averageScores: {
-      contributorFriendliness: Math.round(
-        comparisons.reduce((sum, c) => sum + c.scores.contributorFriendliness, 0) / comparisons.length
-      ),
-      productionReadiness: Math.round(
-        comparisons.reduce((sum, c) => sum + c.scores.productionReadiness, 0) / comparisons.length
-      )
-    }
-  };
-}
-
-/**
- * Get tool metadata for MCP server
- */
-export const compareRepositoriesTool = {
-  name: 'compare_repositories',
-  description: `Compare multiple GitHub repositories side-by-side.
-
-    Compares 2-5 repositories across multiple dimensions:
-    - Basic metrics (stars, forks, issues, commits)
-    - Contributor friendliness scores
-    - Production readiness scores
-    - Key indicators (tests, CI/CD, documentation)
-    - Activity levels
-
-    Returns:
-    - Detailed comparison for each repository
-    - Rankings by different criteria (stars, friendliness, readiness, activity)
-    - Summary with top performers in each category
-    - Average scores across all repos
-
-    Perfect for:
-    - Choosing between alternative libraries/frameworks
-    - Evaluating multiple options for a project
-    - Understanding relative strengths and weaknesses
-    - Making data-driven technology decisions`,
-  inputSchema: {
-    type: 'object',
-    properties: {
-      repositories: {
-        type: 'array',
-        items: {
-          type: 'object',
-          properties: {
-            owner: { type: 'string' },
-            repo: { type: 'string' }
-          },
-          required: ['owner', 'repo']
-        },
-        minItems: 2,
-        maxItems: 5,
-        description: 'List of repositories to compare (2-5 repositories)'
-      }
-    },
-    required: ['repositories']
+    return {
+      compared,
+      ...(failed.length > 0 ? { failed } : {}),
+      rankings,
+      leaders: Object.fromEntries(Object.entries(rankings).map(([measure, order]) => [measure, order[0]]))
+    };
   }
-};
+});
