@@ -1,6 +1,6 @@
 {
   "name": "prodcheck-mcp",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "MCP server for exploring GitHub: discover trending projects by topic, find issues to contribute to, and score repositories for production readiness, contributor friendliness and learning value.",
   "keywords": [
     "mcp",
@@ -25,6 +25,7 @@
   },
   "license": "MIT",
   "author": "Collins Kiplimo (https://github.com/c-kiplimo)",
+  "mcpName": "io.github.c-kiplimo/prodcheck-mcp",
   "type": "module",
   "bin": {
     "prodcheck-mcp": "dist/index.js"
