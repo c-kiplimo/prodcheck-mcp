@@ -69,6 +69,17 @@ jobs:
           curl --fail --location --silent --show-error --output "$archive.sigstore.json" "$base_url/$archive.sigstore.json"
           cosign verify-blob             --bundle "$archive.sigstore.json"             --certificate-identity "https://github.com/modelcontextprotocol/registry/.github/workflows/release.yml@refs/tags/${MCP_PUBLISHER_VERSION}"             --certificate-oidc-issuer "https://token.actions.githubusercontent.com"             "$archive"
           tar xzf "$archive" mcp-publisher
+      - name: Wait for the npm version to be visible
+        # The registry validates the npm package, and a fresh npm publish can take minutes to appear.
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          for attempt in $(seq 1 40); do
+            if curl --fail --silent --output /dev/null "https://registry.npmjs.org/prodcheck-mcp/$version"; then
+              echo "prodcheck-mcp@$version is on npm"; exit 0
+            fi
+            echo "Waiting for prodcheck-mcp@$version on npm (attempt $attempt)..."; sleep 15
+          done
+          echo "::error::prodcheck-mcp@$version did not appear on npm within 10 minutes"; exit 1
       - name: Log in to the MCP Registry
         run: ./mcp-publisher login github-oidc
       - name: Publish server.json
