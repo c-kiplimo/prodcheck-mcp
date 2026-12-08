@@ -1,0 +1,59 @@
+name: Bug report
+description: A tool returned a wrong result, an error, or crashed.
+labels: [bug, triage]
+body:
+  - type: markdown
+    attributes:
+      value: Thanks for reporting! Please check that no open issue already covers this.
+  - type: dropdown
+    id: tool
+    attributes:
+      label: Tool
+      options:
+        - find_trending_projects
+        - find_projects_to_contribute_to
+        - find_good_first_issues
+        - find_similar_projects
+        - analyze_contributor_friendliness
+        - check_production_readiness
+        - get_project_learning_path
+        - get_contribution_insights
+        - compare_repositories
+        - Server or installation
+    validations:
+      required: true
+  - type: textarea
+    id: input
+    attributes:
+      label: Arguments
+      description: The arguments the tool was called with.
+      render: json
+      placeholder: '{ "owner": "vitejs", "repo": "vite" }'
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened
+      description: The result or error you got. Remove anything private.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+      description: If a score is wrong, say which signal or number and why. Link to the file in the repository if detection missed one.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Output of `npx prodcheck-mcp --version`
+    validations:
+      required: true
+  - type: input
+    id: client
+    attributes:
+      label: MCP client and OS
+      placeholder: Claude Desktop 1.2 on macOS 15

@@ -1,65 +1,57 @@
-/**
- * MCP Tool: find_similar_projects
- * Find repositories similar to a given project
- */
+import { z } from 'zod';
+import type { Repository } from '../github/types.js';
+import { buildRepoQuery, sanitizeKeywords } from '../search/query.js';
+import { defineTool, repoRefShape, summarizeRepository } from './shared.js';
 
-import { FindSimilarProjectsInput } from '../schemas.js';
-import { LearningAnalyzer } from '../services/learning-analyzer.js';
-import { Repository } from '../types.js';
-
-export async function findSimilarProjects(
-  learningAnalyzer: LearningAnalyzer,
-  input: FindSimilarProjectsInput
-): Promise<{similar: Repository[]; basedOn: string}> {
-  const similar = await learningAnalyzer.findSimilarProjects(
-    input.owner,
-    input.repo,
-    input.limit
-  );
-
-  return {
-    similar,
-    basedOn: `${input.owner}/${input.repo}`
-  };
-}
-
-/**
- * Get tool metadata for MCP server
- */
-export const findSimilarProjectsTool = {
+export const findSimilarProjectsTool = defineTool({
   name: 'find_similar_projects',
-  description: `Find GitHub repositories similar to a given project.
+  title: 'Find similar projects',
+  description: `Find alternatives to, and projects related to, a GitHub repository.
 
-    Discovers repositories with:
-    - Same programming language
-    - Similar topics and tags
-    - Comparable size and activity
-    - Related problem domains
-
-    Useful for:
-    - Finding alternative implementations
-    - Comparing different approaches
-    - Discovering related learning resources
-    - Exploring ecosystem of related projects
-
-    Returns list of similar repositories with full metadata.`,
+Matches on the repository's language and topics, widening the search when too few results come back.
+Excludes the repository itself and forks. Useful for comparing approaches or finding alternatives.`,
   inputSchema: {
-    type: 'object',
-    properties: {
-      owner: {
-        type: 'string',
-        description: 'Repository owner username or organization'
-      },
-      repo: {
-        type: 'string',
-        description: 'Repository name'
-      },
-      limit: {
-        type: 'number',
-        description: 'Maximum number of similar projects (default: 10, max: 50)',
-        default: 10
+    ...repoRefShape,
+    limit: z.number().int().min(1).max(30).default(10).describe('Maximum results (1-30)')
+  },
+  async handler({ owner, repo, limit }, { github }) {
+    const source = await github.getRepository(owner, repo);
+    const languages = source.language ? [source.language] : [];
+    const topics = source.topics;
+
+    // From most to least specific. Stop as soon as there are enough results.
+    const attempts: string[] = [];
+    if (topics.length >= 2)
+      attempts.push(buildRepoQuery({ languages, topics: topics.slice(0, 2), minStars: 10, excludeForks: true }));
+    if (topics.length >= 1)
+      attempts.push(buildRepoQuery({ languages, topics: topics.slice(0, 1), minStars: 10, excludeForks: true }));
+    if (topics.length === 0) {
+      const keywords = sanitizeKeywords(source.name.replace(/[-_.]+/g, ' '));
+      if (keywords) attempts.push(buildRepoQuery({ keywords, languages, minStars: 10, excludeForks: true }));
+    }
+
+    const found = new Map<string, Repository>();
+    const queries: string[] = [];
+    for (const query of attempts) {
+      if (found.size >= limit) break;
+      queries.push(query);
+      const results = await github.searchRepositories(query, { perPage: Math.min(limit + 1, 50) });
+      for (const candidate of results) {
+        if (candidate.fullName.toLowerCase() !== source.fullName.toLowerCase() && !found.has(candidate.fullName)) {
+          found.set(candidate.fullName, candidate);
+        }
       }
-    },
-    required: ['owner', 'repo']
+    }
+
+    const similar = [...found.values()].slice(0, limit);
+    return {
+      basedOn: { repository: source.fullName, language: source.language, topics: topics.slice(0, 2) },
+      queries,
+      count: similar.length,
+      similar: similar.map(summarizeRepository),
+      ...(similar.length === 0
+        ? { note: 'No similar repositories found. The repository may have no topics or an uncommon language.' }
+        : {})
+    };
   }
-};
+});

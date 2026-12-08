@@ -1,109 +1,64 @@
-/**
- * MCP Tool: find_trending_projects
- * Discover currently trending GitHub repositories
- */
+import { z } from 'zod';
+import { daysBetween } from '../analysis/scoring.js';
+import { buildRepoQuery, isoDateDaysAgo } from '../search/query.js';
+import { defineTool, summarizeRepository, topicsSchema } from './shared.js';
 
-import { FindTrendingProjectsInput } from '../schemas.js';
-import { GitHubClient } from '../services/github-client.js';
-import { TrendingProject } from '../types.js';
+const PERIOD_DAYS = { daily: 1, weekly: 7, monthly: 30 } as const;
 
-export async function findTrendingProjects(
-  githubClient: GitHubClient,
-  input: FindTrendingProjectsInput
-): Promise<{projects: TrendingProject[]; period: string}> {
-  // Calculate date range based on period
-  const now = new Date();
-  const since = new Date();
-
-  switch (input.since) {
-    case 'daily':
-      since.setDate(now.getDate() - 1);
-      break;
-    case 'weekly':
-      since.setDate(now.getDate() - 7);
-      break;
-    case 'monthly':
-      since.setDate(now.getDate() - 30);
-      break;
-  }
-
-  const sinceStr = since.toISOString().split('T')[0];
-
-  // Build search query for trending repos
-  const queryParts = [
-    `created:>${sinceStr}`,
-    'stars:>10',
-    'archived:false',
-    'is:public'
-  ];
-
-  if (input.language) {
-    queryParts.push(`language:${input.language}`);
-  }
-
-  const query = queryParts.join(' ');
-  const repositories = await githubClient.searchRepositories(query, input.limit);
-
-  // Convert to trending projects with growth metrics
-  const projects: TrendingProject[] = repositories.map(repo => {
-    const ageInDays = (now.getTime() - new Date(repo.createdAt).getTime()) / (1000 * 60 * 60 * 24);
-    const starsPerDay = repo.stars / Math.max(ageInDays, 1);
-
-    return {
-      repository: repo,
-      trendingScore: Math.min(Math.round(starsPerDay * 10), 100),
-      growthMetrics: {
-        starGrowth: Math.round(starsPerDay),
-        forkGrowth: Math.round(repo.forks / Math.max(ageInDays, 1)),
-        contributorGrowth: 0 // Would need contributor history
-      },
-      reason: `Gaining ${Math.round(starsPerDay)} stars/day`
-    };
-  });
-
-  // Sort by trending score
-  projects.sort((a, b) => b.trendingScore - a.trendingScore);
-
-  return {
-    projects,
-    period: input.since
-  };
-}
-
-/**
- * Get tool metadata for MCP server
- */
-export const findTrendingProjectsTool = {
+export const findTrendingProjectsTool = defineTool({
   name: 'find_trending_projects',
-  description: `Discover trending GitHub repositories by time period.
+  title: 'Find trending projects',
+  description: `Discover what people are building right now, optionally within a topic or keyword area.
 
-    Find repositories that are currently gaining traction in the open source community.
-    Useful for staying updated on emerging projects and technologies.
+- scope "new" (default): repositories created in the period, ranked by stars gained per day.
+- scope "active": any repository pushed to in the period, ranked by stars. Shows established projects with current work.
 
-    Parameters:
-    - language: Filter by programming language (optional)
-    - since: Time period - 'daily', 'weekly', or 'monthly' (default: weekly)
-    - limit: Maximum results to return (default: 10, max: 50)
-
-    Returns trending projects with growth metrics and trending scores.`,
+Examples: topics ["llm"] for what people build with LLMs; query "vector database" with language "Rust".`,
   inputSchema: {
-    type: 'object',
-    properties: {
-      language: {
-        type: 'string',
-        description: 'Filter by programming language'
-      },
-      since: {
-        type: 'string',
-        enum: ['daily', 'weekly', 'monthly'],
-        description: 'Time period for trending',
-        default: 'weekly'
-      },
-      limit: {
-        type: 'number',
-        description: 'Maximum number of results (default: 10, max: 50)',
-        default: 10
-      }
-    }
+    topics: topicsSchema,
+    query: z
+      .string()
+      .trim()
+      .min(1)
+      .max(100)
+      .optional()
+      .describe('Free-text keywords matched against repository name, description and topics, e.g. "vector database"'),
+    language: z.string().trim().min(1).max(40).optional().describe('Programming language, e.g. "Python"'),
+    scope: z
+      .enum(['new', 'active'])
+      .default('new')
+      .describe('"new": repositories created in the period. "active": any repository pushed to in the period'),
+    since: z.enum(['daily', 'weekly', 'monthly']).default('weekly').describe('Time period'),
+    limit: z.number().int().min(1).max(50).default(10).describe('Maximum results (1-50)')
+  },
+  async handler(input, { github, now }) {
+    const today = now();
+    const since = isoDateDaysAgo(PERIOD_DAYS[input.since], today);
+    const query = buildRepoQuery({
+      keywords: input.query,
+      languages: input.language ? [input.language] : [],
+      topics: input.topics,
+      minStars: 10,
+      createdAfter: input.scope === 'new' ? since : undefined,
+      pushedAfter: input.scope === 'active' ? since : undefined
+    });
+    const repositories = await github.searchRepositories(query, { perPage: input.limit });
+
+    const projects = repositories.map(repository => {
+      const ageDays = Math.max(1, daysBetween(repository.createdAt, today) ?? 1);
+      const starsPerDay = Math.round((repository.stars / ageDays) * 10) / 10;
+      const daysSincePush = daysBetween(repository.pushedAt, today) ?? 0;
+      return {
+        ...summarizeRepository(repository),
+        starsPerDay,
+        reason:
+          input.scope === 'new'
+            ? `Created ${ageDays} day(s) ago, about ${starsPerDay} stars/day`
+            : `${repository.stars} stars, last pushed ${daysSincePush === 0 ? 'today' : `${daysSincePush} day(s) ago`}`
+      };
+    });
+    if (input.scope === 'new') projects.sort((a, b) => b.starsPerDay - a.starsPerDay);
+
+    return { scope: input.scope, period: input.since, since, query, count: projects.length, projects };
   }
-};
+});

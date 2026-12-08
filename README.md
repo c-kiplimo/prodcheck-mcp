@@ -1,59 +1,67 @@
-# prodcheck-mcp 🔍
+# prodcheck-mcp
 
-> MCP server for intelligent GitHub repository analysis - discover contributor-friendly projects, evaluate production readiness, and accelerate your open source journey.
+**See what people are building on GitHub, find where you can contribute, and judge whether a project is safe to depend on, all from inside your AI assistant.**
 
-[![TypeScript](https://img.shields.io/badge/TypeScript-5.3-blue)](https://www.typescriptlang.org/)
-[![Node.js](https://img.shields.io/badge/Node.js-20+-green)](https://nodejs.org/)
-[![MCP](https://img.shields.io/badge/MCP-1.0-purple)](https://modelcontextprotocol.io/)
-[![License](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![CI](https://github.com/c-kiplimo/prodcheck-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/c-kiplimo/prodcheck-mcp/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/c-kiplimo/prodcheck-mcp/actions/workflows/codeql.yml/badge.svg)](https://github.com/c-kiplimo/prodcheck-mcp/actions/workflows/codeql.yml)
+[![npm](https://img.shields.io/npm/v/prodcheck-mcp)](https://www.npmjs.com/package/prodcheck-mcp)
+[![Node](https://img.shields.io/node/v/prodcheck-mcp)](package.json)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-## Overview
+prodcheck-mcp is a [Model Context Protocol](https://modelcontextprotocol.io) server. It gives Claude, Cursor
+and other MCP clients nine read-only tools for exploring GitHub by topic and scoring repositories, with every
+score backed by the files that produced it.
 
-**prodcheck-mcp** is a Model Context Protocol (MCP) server that provides AI assistants like Claude with powerful GitHub repository analysis capabilities through 9 specialized tools.
+```text
+You:    What are people building with LLMs this week, in Rust?
+Claude: [find_trending_projects { topics: ["llm"], language: "Rust", scope: "active" }]
+        Here are the most active Rust LLM projects pushed to this week...
 
-### What Can It Do?
-
-- 🎯 **Find Projects** - Discover beginner-friendly repos matching your interests
-- ⭐ **Analyze Friendliness** - Score repos on contributor-friendliness (0-100)
-- ✅ **Check Production Readiness** - Evaluate production-worthiness across 8 dimensions
-- 📈 **Track Trending** - Find currently trending projects
-- 🔗 **Discover Similar** - Find related projects to learn from
-- 📚 **Learning Paths** - Identify best repos for learning specific technologies
-- 🐛 **Good First Issues** - Find beginner-friendly tasks to contribute
-- 💡 **Contribution Insights** - Analyze contribution opportunities
-- ⚖️ **Compare Repos** - Side-by-side comparison of multiple projects
-
----
-
-## Quick Start
-
-### Prerequisites
-
-- **Node.js 20+** ([Download](https://nodejs.org/))
-- **GitHub Personal Access Token** ([Generate](https://github.com/settings/tokens))
-  - Required scopes: `public_repo`, `read:org`, `read:user`
-
-### Installation
-
-```bash
-# Install globally
-npm install -g prodcheck-mcp
-
-# Or use with npx (no installation)
-npx prodcheck-mcp
+You:    Is sindresorhus/ky safe to use in production?
+Claude: [check_production_readiness { owner: "sindresorhus", repo: "ky" }]
+        It scores 76/100 (B). Tests (ava), CI, xo linting and TypeScript are all in place.
+        The weak spot is security: there is no Dependabot or CodeQL...
 ```
 
-### Configuration
+## Contents
 
-1. Create `.env` file:
+- [What you can do](#what-you-can-do)
+- [Quick start](#quick-start)
+- [Tools](#tools)
+- [How scoring works](#how-scoring-works)
+- [Configuration](#configuration)
+- [Architecture](#architecture)
+- [Engineering practices](#engineering-practices)
+- [Development](#development)
+- [Contributing](#contributing)
+
+## What you can do
+
+| You want to…                                | Ask something like                                               |
+| ------------------------------------------- | ---------------------------------------------------------------- |
+| See what people are building in an area     | "What's trending in vector databases this month?"                |
+| Find established projects with current work | "Which active Go CLI projects were pushed to this week?"         |
+| Find a project to contribute to             | "Find TypeScript projects under 5k stars with good first issues" |
+| Find an issue to pick up today              | "Find unassigned beginner issues in cli tools written in Go"     |
+| Find alternatives to a library              | "What's similar to axios?"                                       |
+| Check a dependency before adopting it       | "Is this library production ready? What are the risks?"          |
+| Learn from real code                        | "Is vitejs/vite good to learn from, and where do I start?"       |
+| Know what contributing would be like        | "How fast does this repo merge PRs, and where could I help?"     |
+| Choose between options                      | "Compare vite, webpack and parcel"                               |
+
+## Quick start
+
+You need [Node.js](https://nodejs.org) 22 or later. A GitHub token is optional but recommended: without one,
+GitHub allows 60 requests per hour; with one, 5,000. A
+[fine-grained token](https://github.com/settings/personal-access-tokens/new) with no extra permissions is enough.
+
+**Claude Code**
+
 ```bash
-GITHUB_TOKEN=ghp_your_github_token_here
+claude mcp add prodcheck -e GITHUB_TOKEN=<your-token> -- npx -y prodcheck-mcp
 ```
 
-2. Add to Claude Desktop `config.json`:
-
-**macOS:** `~/Library/Application Support/Claude/claude_desktop_config.json`
-**Windows:** `%APPDATA%\Claude\claude_desktop_config.json`
+**Claude Desktop**: add this to `claude_desktop_config.json` (Settings → Developer → Edit Config), then restart.
 
 ```json
 {
@@ -61,453 +69,165 @@ GITHUB_TOKEN=ghp_your_github_token_here
     "prodcheck": {
       "command": "npx",
       "args": ["-y", "prodcheck-mcp"],
-      "env": {
-        "GITHUB_TOKEN": "ghp_your_token_here"
-      }
+      "env": { "GITHUB_TOKEN": "<your-token>" }
     }
   }
 }
 ```
 
-3. Restart Claude Desktop
+**Cursor, VS Code and other clients** use the same command (`npx -y prodcheck-mcp`) and environment variable in
+their MCP settings.
 
----
+Check the install with `npx prodcheck-mcp --version`.
 
-## Features
+## Tools
 
-### 1. Find Projects to Contribute To
+All tools are read-only: they only read public GitHub data and never change anything.
 
-Discover beginner-friendly open source projects:
+### Discover
 
-```typescript
-// Example usage in Claude:
-"Find TypeScript projects with good first issues between 100-1000 stars"
+| Tool                             | What it does                                                                                                                                                                                      |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `find_trending_projects`         | What people are building now, filtered by **topics**, **keywords** and language. Scope `new` ranks repos created in the period by stars per day; `active` shows any repo pushed to in the period. |
+| `find_projects_to_contribute_to` | Active repos with open "good first issue" issues. Filter by language, topic, keywords, star range, help-wanted issues and a CONTRIBUTING guide.                                                   |
+| `find_good_first_issues`         | Unassigned, recently updated beginner issues. Works with topics, which GitHub's issue search can't filter by directly.                                                                            |
+| `find_similar_projects`          | Alternatives to a repo, matched on language and topics, widening the search when results are thin.                                                                                                |
 
-// Returns:
-{
-  repositories: [
-    {
-      fullName: "microsoft/vscode",
-      description: "Visual Studio Code",
-      language: "TypeScript",
-      stars: 150000,
-      openIssues: 5000,
-      hasGoodFirstIssues: true
-    }
-    // ... more repos
+### Assess one repository
+
+| Tool                               | What it does                                                                                                                               |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `check_production_readiness`       | Scores 0–100 (A–F) on testing, CI, code quality, security, maintenance, releases, documentation and dependencies. Lists risks by severity. |
+| `analyze_contributor_friendliness` | Scores how welcoming a repo is: contributor docs, beginner issues, median time to merge, merge rate and activity. Bot PRs are excluded.    |
+| `get_project_learning_path`        | Rates a repo as learning material, estimates difficulty, and lists where to start reading, with links.                                     |
+
+### Decide
+
+| Tool                        | What it does                                                                                          |
+| --------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `get_contribution_insights` | Open issues grouped by kind with example links, review speed, contributor count and practical advice. |
+| `compare_repositories`      | Compares 2–5 repos side by side with rankings. If one repo fails, the rest are still compared.        |
+
+The full behaviour of every tool, including each input and default, is specified in [`specs/`](specs).
+
+## How scoring works
+
+Scores come from engineering practices that are visible in a repository: files such as `tests/`,
+`.github/workflows/*.yml`, `eslint.config.js` or `SECURITY.md`, tools declared in `package.json` and
+`pyproject.toml`, and activity such as recent commits, releases, issue resolution and merge times.
+
+Every result explains itself. Each signal lists the evidence behind it, so you can check it by hand:
+
+```json
+"codeQuality": {
+  "score": 100,
+  "weight": 0.15,
+  "findings": [
+    "Linter: package.json: xo",
+    "Formatter: .editorconfig",
+    "Type checking: tsconfig.dist.json, tsconfig.json, tsconfig.test.json, package.json: typescript"
   ]
 }
 ```
 
-**Filters:**
-- Languages (TypeScript, Python, Go, etc.)
-- GitHub topics (machine-learning, web, cli, etc.)
-- Star range (min/max)
-- Good first issues presence
-- CONTRIBUTING.md presence
-- Recent activity (last 30 days)
+The weights, point values and grade bands are documented in the specs:
+[production readiness](specs/010-check-production-readiness.md),
+[contributor friendliness](specs/011-analyze-contributor-friendliness.md) and
+[learning value](specs/012-get-project-learning-path.md).
 
-### 2. Analyze Contributor Friendliness
+Scores are heuristics. They show what a project has set up, not how well it works: a `tests/` folder counts as
+tests whatever its coverage. Use them to compare and to ask better questions, not as a verdict.
 
-Score repositories on how welcoming they are to contributors:
+## Configuration
 
-```typescript
-// Example:
-"Analyze contributor friendliness of facebook/react"
+| Variable            | Default | Description                                                                  |
+| ------------------- | ------- | ---------------------------------------------------------------------------- |
+| `GITHUB_TOKEN`      | unset   | GitHub token (`GH_TOKEN` also works). Optional; raises the limit to 5,000/h. |
+| `CACHE_TTL_SECONDS` | `900`   | How long GitHub responses are cached. `0` disables caching.                  |
+| `LOG_LEVEL`         | `info`  | `debug`, `info`, `warn`, `error` or `silent`. Logs go to stderr.             |
 
-// Returns score breakdown:
+Invalid values stop the server at startup with a message naming the variable.
+
+Errors come back as structured results with a stable code and a hint, so the assistant can explain what to do:
+
+```json
 {
-  overallScore: 96,
-  breakdown: {
-    documentation: 100,      // README, CONTRIBUTING, CODE_OF_CONDUCT
-    issueManagement: 90,     // Issue templates, good first issues
-    communityEngagement: 100, // Active discussions, stars
-    codeQuality: 95,         // Linting, PR templates
-    maintainerResponsiveness: 90
-  },
-  indicators: {
-    hasContributing: true,
-    hasCodeOfConduct: true,
-    hasGoodFirstIssues: true,
-    recentActivity: true
-  },
-  recommendations: [
-    "Great job! This repository is very contributor-friendly."
-  ]
+  "error": {
+    "code": "RATE_LIMITED",
+    "message": "GitHub API rate limit exceeded. It resets at 2026-12-08T09:00:00.000Z.",
+    "hint": "Set GITHUB_TOKEN to raise the limit from 60 to 5,000 requests per hour, or try again later."
+  }
 }
 ```
-
-### 3. Check Production Readiness
-
-Evaluate if a repository is production-ready:
-
-```typescript
-// Example:
-"Check production readiness of vercel/next.js"
-
-// Returns comprehensive scoring:
-{
-  overallScore: 92,
-  breakdown: {
-    codeQuality: 100,      // Linting, type checking
-    testing: 100,          // Test suite, coverage
-    documentation: 95,     // Docs, changelog, API docs
-    cicd: 100,            // GitHub Actions, automation
-    security: 90,         // Security scanning, license
-    maintenance: 100,     // Recent commits, active
-    dependencies: 100,    // Lock files, management
-    errorHandling: 85     // Logging, monitoring
-  },
-  risks: [],
-  recommendations: [
-    "Excellent! This repository follows production-ready best practices."
-  ]
-}
-```
-
-### 4. Find Trending Projects
-
-Discover currently trending repositories:
-
-```typescript
-// Example:
-"Show me trending Python projects this week"
-
-// Returns:
-{
-  projects: [
-    {
-      repository: { ... },
-      trendingScore: 95,
-      growthMetrics: {
-        starGrowth: 150,  // stars/day
-        forkGrowth: 20
-      },
-      reason: "Gaining 150 stars/day"
-    }
-  ]
-}
-```
-
-### 5. Find Similar Projects
-
-Discover related repositories:
-
-```typescript
-// Example:
-"Find projects similar to microsoft/TypeScript"
-
-// Returns repos with same language, topics, and size
-```
-
-### 6. Get Project Learning Path
-
-Analyze educational value:
-
-```typescript
-// Example:
-"Analyze learning value of airbnb/javascript"
-
-// Returns:
-{
-  learningScore: 88,
-  suitability: {
-    codeReadability: 90,
-    documentation: 95,
-    exampleQuality: 85,
-    testCoverage: 80,
-    architecture: 85
-  },
-  keyLearnings: [
-    "JavaScript development practices and patterns",
-    "Style guide implementation",
-    "ESLint configuration",
-    "Best practices documentation"
-  ]
-}
-```
-
-### 7. Find Good First Issues
-
-Find beginner-friendly tasks:
-
-```typescript
-// Example:
-"Find good first issues in TypeScript and React projects"
-
-// Returns list of issues labeled "good first issue"
-```
-
-### 8. Get Contribution Insights
-
-Analyze contribution opportunities:
-
-```typescript
-// Example:
-"Get contribution insights for tensorflow/tensorflow"
-
-// Returns:
-{
-  metrics: {
-    avgTimeToCloseIssue: 14,  // days
-    avgTimeToMergePR: 7,
-    issueResolutionRate: 0.75,
-    prMergeRate: 0.82
-  },
-  opportunities: [
-    {
-      type: "documentation",
-      count: 45,
-      description: "Help improve project documentation"
-    }
-  ],
-  recommendations: [
-    "This project is actively maintained - contributions will get attention"
-  ]
-}
-```
-
-### 9. Compare Repositories
-
-Side-by-side comparison:
-
-```typescript
-// Example:
-"Compare react, vue, and angular"
-
-// Returns rankings and detailed metrics
-```
-
----
 
 ## Architecture
 
-```
-┌─────────────────────────────────────┐
-│   AI Assistant (Claude, etc.)       │
-└───────────────┬─────────────────────┘
-                │ MCP Protocol (stdio)
-                ▼
-┌─────────────────────────────────────┐
-│      prodcheck-mcp Server            │
-│                                      │
-│  ┌─────────┐  ┌──────────────────┐ │
-│  │ 9 Tools │  │ Services:        │ │
-│  │         │  │ - GitHubClient   │ │
-│  │         │  │ - Analyzers      │ │
-│  │         │  │ - Scorers        │ │
-│  │         │  │ - Cache          │ │
-│  └─────────┘  └──────────────────┘ │
-└───────────────┬─────────────────────┘
-                │ GitHub API
-                ▼
-┌─────────────────────────────────────┐
-│        GitHub REST/GraphQL API       │
-└─────────────────────────────────────┘
-```
+![prodcheck-mcp architecture](docs/architecture.png)
 
-### Key Components
+A request flows top to bottom:
 
-- **9 MCP Tools** - Exposed functions for AI assistants
-- **GitHubClient** - API wrapper with caching and rate limiting
-- **ContributorAnalyzer** - Scores contributor-friendliness (5 dimensions)
-- **ProductionScorer** - Evaluates production readiness (8 dimensions)
-- **LearningAnalyzer** - Assesses educational value
-- **CacheService** - In-memory caching (1hr TTL)
+1. The MCP client calls a tool over stdio. The server validates the arguments against the tool's Zod schema.
+2. The tool builds a search query or runs an analyzer.
+3. Analyzers fetch a small **file index** (the root, `.github`, workflow and docs listings plus manifests),
+   detect signals, and score them with **pure functions**.
+4. All GitHub access goes through the `GitHubApi` interface. In production that is an Octokit client with
+   retries, throttling, a TTL cache and request de-duplication. In tests it is an in-memory fake.
 
-**See [SOLUTION_ARCHITECTURE.md](docs/SOLUTION_ARCHITECTURE.md) for detailed technical documentation.**
+Reading directory listings instead of probing files one by one keeps a production-readiness check to at most
+10 API calls; a file-by-file approach takes dozens.
 
----
+The design, its trade-offs and the alternatives considered are in
+[docs/SOLUTION_DESIGN.md](docs/SOLUTION_DESIGN.md).
+
+## Engineering practices
+
+- **Spec-driven development.** Behaviour is defined first as numbered requirements in [`specs/`](specs)
+  (107 today). Each test cites the requirement it verifies, `it('[TRND-002] …')`, and CI fails if any
+  requirement has no test.
+- **Tested at every layer.** 217 tests cover pure scoring and query functions, the GitHub client (through a
+  fake `fetch`), every tool (through an in-memory `FakeGitHub`), the real MCP protocol (via the SDK's in-memory
+  transport) and the built CLI (as a child process). Coverage is 99% of lines, with CI thresholds of 95% lines
+  and 90% branches.
+- **Type-safe end to end.** Strict TypeScript, Zod schemas as the single source of truth for tool inputs, and
+  type-aware ESLint.
+- **CI/CD.** Every push runs types, lint, formatting, spec coverage and tests on Linux, macOS and Windows with
+  Node 22 and 24, then smoke-tests the packed npm tarball. CodeQL scans for vulnerabilities and Dependabot keeps
+  dependencies current. Pushing a version tag publishes to npm with provenance and creates a GitHub release.
 
 ## Development
 
-### Setup
-
 ```bash
-# Clone repository
 git clone https://github.com/c-kiplimo/prodcheck-mcp.git
 cd prodcheck-mcp
-
-# Install dependencies
-npm install
-
-# Create .env file
-cp .env.example .env
-# Edit .env and add your GITHUB_TOKEN
-
-# Build
-npm run build
-
-# Run
-node dist/index.js
+npm ci
+npm test            # build, then run all tests (no network or token needed)
+npm run check       # everything CI runs: types, lint, format, spec coverage, tests with coverage
+npm run inspect     # open the MCP Inspector against your local build
 ```
 
-### Project Structure
+| Script               | Purpose                                          |
+| -------------------- | ------------------------------------------------ |
+| `npm run build`      | Compile `src/` to `dist/`                        |
+| `npm run test:watch` | Re-run tests on change                           |
+| `npm run coverage`   | Tests with coverage report in `coverage/`        |
+| `npm run spec:check` | Verify every spec requirement is cited by a test |
+| `npm run lint`       | ESLint (type-aware)                              |
+| `npm run format`     | Prettier                                         |
 
-```
-prodcheck-mcp/
-├── src/
-│   ├── index.ts                 # MCP server entry point
-│   ├── types.ts                 # TypeScript type definitions
-│   ├── schemas.ts               # Zod validation schemas
-│   ├── tools/                   # 9 MCP tool implementations
-│   │   ├── find-projects-to-contribute.ts
-│   │   ├── analyze-contributor-friendliness.ts
-│   │   ├── check-production-readiness.ts
-│   │   ├── find-trending-projects.ts
-│   │   ├── find-similar-projects.ts
-│   │   ├── get-project-learning-path.ts
-│   │   ├── find-good-first-issues.ts
-│   │   ├── get-contribution-insights.ts
-│   │   └── compare-repositories.ts
-│   └── services/                # Core business logic
-│       ├── github-client.ts     # GitHub API wrapper
-│       ├── contributor-analyzer.ts
-│       ├── production-scorer.ts
-│       ├── learning-analyzer.ts
-│       └── cache-service.ts
-├── docs/
-│   └── SOLUTION_ARCHITECTURE.md # Detailed technical docs
-├── package.json
-├── tsconfig.json
-├── .env.example
-└── README.md
-```
-
-### Scripts
-
-```bash
-npm run build        # Compile TypeScript to dist/
-npm run watch        # Watch mode for development
-npm run lint         # Run ESLint
-npm run lint:fix     # Fix linting issues
-npm run format       # Format code with Prettier
-npm test             # Run tests
-```
-
----
-
-## Use Cases
-
-### For Open Source Contributors
-
-**Finding Your First Contribution:**
-```
-You: "I want to contribute to TypeScript projects related to web development.
-      Find beginner-friendly projects with good first issues."
-
-Claude: [Uses find_projects_to_contribute_to + analyze_contributor_friendliness]
-        "Here are 5 welcoming projects with scores 85-95/100..."
-```
-
-**Choosing Between Projects:**
-```
-You: "Compare Next.js, Gatsby, and Remix for contribution"
-
-Claude: [Uses compare_repositories]
-        "Next.js scores highest on contributor friendliness (92),
-         but Gatsby has more good first issues (45 vs 12)..."
-```
-
-### For Learning
-
-**Building a Learning Path:**
-```
-You: "I want to learn React. Find me projects to study in order."
-
-Claude: [Uses get_project_learning_path + find_similar_projects]
-        "Start with: 1) facebook/react (learning score: 85)
-                    2) vercel/next.js (score: 78)
-                    3) remix-run/remix (score: 72)..."
-```
-
-### For Technical Evaluation
-
-**Evaluating Dependencies:**
-```
-You: "We're choosing between axios and fetch-mock. Check production readiness."
-
-Claude: [Uses check_production_readiness]
-        "axios: 94/100 (excellent testing, CI/CD, security)
-         fetch-mock: 78/100 (good, but lacks security scanning)..."
-```
-
----
-
-## API Rate Limits
-
-GitHub API limits:
-- **Authenticated:** 5,000 requests/hour
-- **Search:** 30 requests/minute
-
-**Mitigation:**
-- ✅ Aggressive caching (1 hour TTL)
-- ✅ Automatic throttling and retries
-- ✅ Parallel request batching
-- ✅ Smart cache key strategies
-
-**Monitoring:**
-Use `getRateLimit()` to check remaining quota.
-
----
+To regenerate the architecture diagram after a design change: `python scripts/render-architecture.py`
+(requires matplotlib).
 
 ## Contributing
 
-Contributions welcome! Please see [CONTRIBUTING.md](CONTRIBUTING.md).
+Contributions are welcome, from a new detection pattern to a new tool. Start with
+[CONTRIBUTING.md](.github/CONTRIBUTING.md), which explains the spec-first workflow, the project layout and
+how to add a tool. Issues labelled
+[good first issue](https://github.com/c-kiplimo/prodcheck-mcp/labels/good%20first%20issue) are a good
+starting point.
 
-### Areas for Contribution
-
-- [ ] Add GraphQL support for faster queries
-- [ ] Implement persistent caching (Redis)
-- [ ] Add support for GitLab, Bitbucket
-- [ ] ML-based scoring models
-- [ ] Historical trending analysis
-- [ ] Webhook support for real-time updates
-
----
-
-## Roadmap
-
-### v1.0 (Current)
-- ✅ 9 core MCP tools
-- ✅ GitHub REST API integration
-- ✅ In-memory caching
-- ✅ TypeScript with strict mode
-- ✅ Comprehensive scoring algorithms
-
-### v1.1 (Planned)
-- [ ] GraphQL API integration
-- [ ] Persistent caching layer
-- [ ] Advanced analytics
-- [ ] Historical data tracking
-
-### v2.0 (Future)
-- [ ] Multi-platform support (GitLab, Bitbucket)
-- [ ] ML-powered recommendations
-- [ ] Real-time webhook updates
-- [ ] Team collaboration features
-
----
+Please follow the [Code of Conduct](.github/CODE_OF_CONDUCT.md), and report security issues privately as
+described in the [security policy](.github/SECURITY.md).
 
 ## License
 
-MIT © [c-kiplimo](https://github.com/c-kiplimo)
-
----
-
-## Acknowledgments
-
-- Built with [Model Context Protocol](https://modelcontextprotocol.io/)
-- Powered by [GitHub API](https://docs.github.com/en/rest)
-- Uses [Octokit](https://github.com/octokit/octokit.js) for GitHub integration
-
----
-
-## Support
-
-- **Issues:** [GitHub Issues](https://github.com/c-kiplimo/prodcheck-mcp/issues)
-- **Discussions:** [GitHub Discussions](https://github.com/c-kiplimo/prodcheck-mcp/discussions)
-
----
-
-**Star this repo ⭐ if you find it useful!**
+[MIT](LICENSE) © Collins Kiplimo

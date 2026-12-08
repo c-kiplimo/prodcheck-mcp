@@ -1,0 +1,91 @@
+name: CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    name: Types, lint, format, spec coverage
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Type-check source and tests
+        run: npm run typecheck
+      - name: Lint
+        run: npm run lint
+      - name: Check formatting
+        run: npm run format:check
+      - name: Every spec requirement has a test
+        run: npm run spec:check
+
+  test:
+    name: Test (Node ${{ matrix.node }}, ${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        node: [22, 24]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci
+      - name: Build and test with coverage thresholds
+        run: npm run coverage
+      - name: Coverage summary
+        if: matrix.os == 'ubuntu-latest' && matrix.node == 22
+        run: |
+          node -e "
+            const s = require('./coverage/coverage-summary.json').total;
+            const row = k => '| ' + k + ' | ' + s[k].pct + '% | ' + s[k].covered + '/' + s[k].total + ' |';
+            console.log(['## Coverage', '', '| Metric | % | Covered |', '| --- | --- | --- |', ...['statements', 'branches', 'functions', 'lines'].map(row)].join('\n'));
+          " >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: matrix.os == 'ubuntu-latest' && matrix.node == 22
+        with:
+          name: coverage-report
+          path: coverage/
+          retention-days: 14
+
+  package:
+    name: Package smoke test
+    needs: [quality, test]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Pack and inspect contents
+        run: |
+          npm pack
+          tar -tzf prodcheck-mcp-*.tgz | tee files.txt
+          if grep -qE 'package/(src|tests|specs|coverage)/|\.map$' files.txt; then
+            echo "::error::The package contains files that should not be published"; exit 1
+          fi
+      - name: Install the tarball and run the binary
+        run: |
+          npm install --global ./prodcheck-mcp-*.tgz
+          test "$(prodcheck-mcp --version)" = "$(node -p "require('./package.json').version")"
+          prodcheck-mcp --help
